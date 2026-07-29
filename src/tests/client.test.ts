@@ -7,6 +7,7 @@ import {
   _resetGlobalOTelClientForTesting,
 } from '../client';
 import { newConfig, LogLevel } from '../config';
+import { trace, context, ROOT_CONTEXT } from '@opentelemetry/api';
 
 beforeEach(() => {
   _resetGlobalOTelClientForTesting();
@@ -259,6 +260,45 @@ describe('OTelClient', () => {
       const client = new OTelClient(makeCfg());
       const bufBody = Buffer.from('buffer body');
       await client.submitApplicationError('err', 'msg', 'f', 0, 500, undefined, undefined, bufBody);
+    });
+
+    // An error that carries its trace id is what lets the Errors view jump to the
+    // failing request; without it the backend indexes the error unlinked.
+    it('carries the active trace id', async () => {
+      const { AsyncLocalStorage } = await import('async_hooks');
+      const { BasicTracerProvider } = await import('@opentelemetry/sdk-trace-base');
+      const als = new AsyncLocalStorage<ReturnType<typeof context.active>>();
+      context.setGlobalContextManager({
+        active: () => als.getStore() ?? ROOT_CONTEXT,
+        with: (ctx, fn, thisArg, ...args) => als.run(ctx, () => (fn as never as CallableFunction).call(thisArg, ...args)),
+        bind: (_ctx, target) => target,
+        enable() { return this; },
+        disable() { return this; },
+      } as never);
+      trace.setGlobalTracerProvider(new BasicTracerProvider());
+
+      const client = new OTelClient(makeCfg());
+      const span = trace.getTracer('test').startSpan('op');
+      await context.with(trace.setSpan(context.active(), span), async () => {
+        await client.submitApplicationError('err', 'msg');
+      });
+      span.end();
+
+      const calls = vi.mocked(fetch).mock.calls;
+      const body = JSON.parse(calls[calls.length - 1][1]!.body as string);
+      expect(body.trace_id).toBe(span.spanContext().traceId);
+      expect(body.trace_id).not.toMatch(/^0+$/);
+    });
+
+    // Outside a span the field must be absent: a zeroed id would be indexed as a
+    // real trace that matches nothing.
+    it('omits trace_id outside a span', async () => {
+      const client = new OTelClient(makeCfg());
+      await client.submitApplicationError('err', 'msg');
+
+      const calls = vi.mocked(fetch).mock.calls;
+      const body = JSON.parse(calls[calls.length - 1][1]!.body as string);
+      expect(body.trace_id).toBeUndefined();
     });
 
     it('strips /v1/traces from endpoint', async () => {

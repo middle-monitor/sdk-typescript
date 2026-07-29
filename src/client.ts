@@ -10,7 +10,7 @@ import {
   BatchLogRecordProcessor,
 } from '@opentelemetry/sdk-logs';
 import { AlwaysOnSampler } from '@opentelemetry/sdk-trace-base';
-import { trace, SpanStatusCode, SpanKind } from '@opentelemetry/api';
+import { trace, SpanStatusCode, SpanKind, isSpanContextValid } from '@opentelemetry/api';
 import { logs as logsApi, SeverityNumber } from '@opentelemetry/api-logs';
 
 import {
@@ -217,6 +217,13 @@ export class OTelClient {
       timestamp: new Date().toISOString(),
       service: this.config.service,
     };
+    // Carry the active trace so the error links to the request that produced it.
+    // Validity matters: a non-recording span yields an all-zero id, which the
+    // backend would index as a real trace that matches nothing.
+    const spanContext = trace.getActiveSpan()?.spanContext();
+    if (spanContext && isSpanContextValid(spanContext)) {
+      payload.trace_id = spanContext.traceId;
+    }
     if (method) payload.http_method = method;
     if (url) payload.http_url = url;
     if (requestBody !== undefined) {
