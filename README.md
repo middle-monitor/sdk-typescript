@@ -81,12 +81,50 @@ app.use(expressMiddleware());
 
 To only report 5xx errors without tracing, use `captureExceptionErrors()` instead (do not combine both).
 
+### Request logs
+
+`expressMiddleware()` also writes one log line per failed request, so the Logs view carries traffic without the application calling `log` itself:
+
+```text
+GET /api/orders 500
+```
+
+Carried as attributes: `http.method`, `http.route`, `http.status_code`, `duration_ms`. What gets through is decided by the log sampling rules — the defaults keep 2xx traffic out (that volume is what traces are for) and health probes out of the baseline:
+
+| Response | Level | Logged by default |
+|---|---|---|
+| 2xx / 3xx | INFO | No |
+| 4xx | WARN | Yes |
+| 5xx | ERROR | Yes |
+| `/health`, `/metrics`, `/ready` | — | No |
+
+```ts
+const cfg = newConfig(apiUrl, service, token);
+cfg.sampling.logs.levels = [LogLevel.INFO];              // every request
+cfg.sampling.logs.alwaysCaptureRoutes = ['/api/pay/*'];  // every hit on a route
+init(cfg);
+```
+
+Unlike the Go and Python SDKs, the line carries no cause suffix: Express exposes the response body only to the `res.end` wrapper of `captureExceptionErrors`, which runs after this log is emitted. The cause is in the Errors view for the same request.
+
+### Correlating with host metrics
+
+Every export is labelled with `host.name`, which is what lets Middle-Monitor line up a CPU or memory spike on a host with the traffic of the services running on it. Inside a container `os.hostname()` is the container ID and matches no host, so set the real one:
+
+```yaml
+environment:
+  MIDDLE_MONITOR_HOSTNAME: host4   # as the host is named in Middle-Monitor
+```
+
 ### Environment variables
 
 ```bash
 export MIDDLE_MONITOR_API_URL=https://api.middlemonitor.io
 export MIDDLE_MONITOR_SERVICE=my-service
 export MIDDLE_MONITOR_TOKEN=your_token
+# Host this service runs on, as Middle-Monitor names it. Required in a container,
+# where the OS hostname is the container ID and matches no host.
+export MIDDLE_MONITOR_HOSTNAME=host4
 # Optional: stop the Express middleware from reporting 5xx
 export MIDDLE_MONITOR_DISABLE_HTTP_ERROR_REPORTING=true
 ```

@@ -20,9 +20,48 @@ import {
 } from '@opentelemetry/api';
 import { getGlobalClient } from './index';
 import { getMessageFromExceptionBody } from './client';
-import { shouldSampleTrace } from './config';
+import { LogLevel, shouldSampleLog, shouldSampleTrace, type Config } from './config';
 
 const BODY_CAPTURE_LIMIT = 4096;
+
+/**
+ * Maps a response status onto the levels the log sampling rules are written in:
+ * 5xx is the service failing, 4xx is the caller at fault.
+ */
+function httpStatusToLevel(status: number): LogLevel {
+  if (status >= 500) return LogLevel.ERROR;
+  if (status >= 400) return LogLevel.WARN;
+  return LogLevel.INFO;
+}
+
+/**
+ * Records one entry per instrumented request, so the Logs view carries
+ * per-service request volume — the half of the correlation that host CPU/memory
+ * metrics cannot provide on their own.
+ *
+ * Gated by the log sampling rules, which is what keeps this from becoming an
+ * access-log firehose: with the defaults only failed requests get through (4xx as
+ * WARN, 5xx as ERROR), never the 2xx traffic.
+ */
+function logHttpRequest(
+  cfg: Config,
+  method: string,
+  route: string,
+  status: number,
+  durationMs: number,
+  hasError: boolean,
+): void {
+  const level = httpStatusToLevel(status);
+  if (!shouldSampleLog(cfg, route, level, status, hasError)) return;
+  const client = getGlobalClient();
+  if (!client) return;
+  client.log(level, `${method} ${route} ${status}`, {
+    'http.method': method,
+    'http.route': route,
+    'http.status_code': String(status),
+    duration_ms: String(durationMs),
+  });
+}
 
 /**
  * Full Express instrumentation, mirroring the Go SDK's Echo/Gin/HTTP middlewares:
@@ -54,6 +93,8 @@ export function expressMiddleware() {
     const tracer = trace.getTracer('middle-monitor-sdk');
     const parentCtx = propagation.extract(otelContext.active(), req.headers);
     const sampled = shouldSampleTrace(cfg, route, false);
+
+    const start = Date.now();
 
     let span: Span | undefined;
     if (sampled) {
@@ -98,6 +139,7 @@ export function expressMiddleware() {
         errorSpan.setStatus({ code: SpanStatusCode.ERROR, message: `HTTP ${status}` });
         errorSpan.end();
       }
+      logHttpRequest(cfg, method, route, status, Date.now() - start, hasError);
     });
 
     if (span) {

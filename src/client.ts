@@ -54,8 +54,14 @@ export class OTelClient {
   async init(): Promise<void> {
     if (this.initialized) return;
 
+    // host.name is what lets the backend tie this service's traffic to the host
+    // metrics collected by the agent. Left out when unresolved, rather than sent
+    // empty: an empty term would match no host and silently break the join.
     const resource = new Resource({
       [SemanticResourceAttributes.SERVICE_NAME]: this.config.service,
+      ...(this.config.hostname
+        ? { [SemanticResourceAttributes.HOST_NAME]: this.config.hostname }
+        : {}),
     });
 
     let endpoint = this.config.endpoint.replace(/\/$/, '');

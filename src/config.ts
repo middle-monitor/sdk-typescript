@@ -1,3 +1,5 @@
+import { hostname as osHostname } from 'os';
+
 import { InvalidConfigValueError } from './errors';
 
 export enum LogLevel {
@@ -41,6 +43,12 @@ export interface Config {
   sampling: SamplingConfig;
   // Timeout in milliseconds for OTLP exports (default: 5000)
   timeout: number;
+  // Host this service runs on, labelling every export so a CPU or memory anomaly
+  // on a host correlates with the traffic of the services running on it. Defaults
+  // to os.hostname() — inside a container that is the container ID, so set
+  // MIDDLE_MONITOR_HOSTNAME to the host as Middle-Monitor names it, otherwise
+  // nothing joins the two sides.
+  hostname?: string;
   // Stops the HTTP middlewares from submitting 5xx responses to the Errors view.
   // Set it when the application already reports its own errors, otherwise every
   // failure is recorded twice: once with the real cause, once with whatever the
@@ -81,7 +89,21 @@ export function newConfig(
     protocol: 'http',
     sampling: defaultSamplingConfig(),
     timeout: 5000,
+    hostname: defaultHostname(),
   };
+}
+
+/**
+ * Host label for exports: MIDDLE_MONITOR_HOSTNAME when the deployment sets it,
+ * the OS hostname otherwise. Resolved here rather than in configFromEnv alone so
+ * initWithConfig, which never reads the environment, still labels its exports
+ * with the right host. Empty when unresolvable, so the attribute is left out
+ * rather than sent blank — an empty host matches nothing.
+ */
+export function defaultHostname(): string {
+  const fromEnv = (process.env.MIDDLE_MONITOR_HOSTNAME || '').trim();
+  if (fromEnv) return fromEnv;
+  return osHostname() || '';
 }
 
 export function configFromEnv(): Config {

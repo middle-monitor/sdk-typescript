@@ -7,6 +7,7 @@ import {
   shouldSampleTrace,
   shouldSampleLog,
 } from '../config';
+import { hostname as osHostname } from 'os';
 
 describe('LogLevel', () => {
   it('has correct values', () => {
@@ -295,5 +296,26 @@ describe('shouldSampleLog', () => {
       levels: [],
     });
     expect(shouldSampleLog(cfg, '/other', LogLevel.DEBUG, 200, false)).toBe(false);
+  });
+});
+
+describe('hostname', () => {
+  // A container's os.hostname() is its container ID, which matches no host in
+  // Middle-Monitor, so the explicit value must win: it is the only thing that
+  // lets host metrics and this service's traffic be correlated.
+  it('prefers MIDDLE_MONITOR_HOSTNAME over the OS value', () => {
+    process.env.MIDDLE_MONITOR_HOSTNAME = '  host4  ';
+    try {
+      expect(newConfig('http://localhost:8080', 'svc').hostname).toBe('host4');
+    } finally {
+      delete process.env.MIDDLE_MONITOR_HOSTNAME;
+    }
+  });
+
+  // initWithConfig never reads the environment, so resolving the label in
+  // newConfig is what keeps that entry point from exporting a container ID.
+  it('falls back to the OS hostname', () => {
+    delete process.env.MIDDLE_MONITOR_HOSTNAME;
+    expect(newConfig('http://localhost:8080', 'svc').hostname).toBe(osHostname());
   });
 });

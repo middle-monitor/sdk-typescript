@@ -329,3 +329,89 @@ describe('expressMiddleware', () => {
     expect(activeSpan).toBe(fakeSpan);
   });
 });
+
+describe('expressMiddleware request logs', () => {
+  // The middleware is the only place that knows a request happened. Without this
+  // the Logs view stays empty for an app that never calls log() itself, and the
+  // traffic side of a host CPU/memory correlation has nothing to aggregate.
+  it('logs a failed request at ERROR with route, status and duration', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(500);
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const [level, message, attrs] = logSpy.mock.calls[0];
+    expect(level).toBe('ERROR');
+    expect(message).toBe('GET /test 500');
+    expect(attrs).toMatchObject({
+      'http.method': 'GET',
+      'http.route': '/test',
+      'http.status_code': '500',
+    });
+    expect(attrs).toHaveProperty('duration_ms');
+  });
+
+  // Successful traffic must stay out of the Logs view: request volume is what
+  // traces count, and logging every 2xx would drown the failures.
+  it('does not log a 2xx by default', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(200);
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  // A 4xx is a failed request too — the signal behind an auth or quota storm —
+  // but WARN, since the caller is at fault rather than the service.
+  it('logs a 4xx at WARN', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(429);
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(logSpy.mock.calls[0][0]).toBe('WARN');
+  });
+
+  // Health probes run every few seconds on every service; capturing them would
+  // dominate the Logs view and shift the baseline the correlation compares against.
+  it('does not log a never-captured route', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(200);
+    (req as any).path = '/health';
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+});
