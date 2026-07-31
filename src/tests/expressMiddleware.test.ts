@@ -4,7 +4,7 @@ import { trace, context as otelContext } from '@opentelemetry/api';
 import { captureExceptionErrors, expressMiddleware } from '../expressMiddleware';
 import { init, _resetGlobalClientForTesting } from '../index';
 import { _resetGlobalOTelClientForTesting } from '../client';
-import { newConfig } from '../config';
+import { ClientIpMode, newConfig } from '../config';
 
 function resetAll() {
   _resetGlobalClientForTesting();
@@ -357,6 +357,45 @@ describe('expressMiddleware request logs', () => {
       'http.status_code': '500',
     });
     expect(attrs).toHaveProperty('duration_ms');
+  });
+
+  // The address is what turns a wall of 404s into "one host is scanning us", so it
+  // has to travel on the log line itself, next to the route that was probed.
+  it('logs the anonymized caller address', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(404);
+    req.headers = { 'x-forwarded-for': '203.0.113.42' };
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy.mock.calls[0][2]).toMatchObject({ 'client.ip': '203.0.113.0' });
+  });
+
+  // With collection off the attribute must be absent, not present and empty: an
+  // empty value still says a request came from somewhere we chose not to record.
+  it('omits the address entirely when collection is off', async () => {
+    const cfg = makeCfg();
+    cfg.sampling.traces.percentage = 1.0;
+    cfg.clientIp = ClientIpMode.OFF;
+    init(cfg);
+    const client = (await import('../index')).getGlobalClient()!;
+    const logSpy = vi.spyOn(client, 'log').mockImplementation(() => {});
+    vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan: vi.fn().mockReturnValue(makeFakeSpan()) } as any);
+
+    const mw = expressMiddleware();
+    const { req, res } = makeReqRes(404);
+    req.headers = { 'x-forwarded-for': '203.0.113.42' };
+    mw(req as any, res as any, vi.fn());
+    res.emit('finish');
+
+    expect(logSpy.mock.calls[0][2]).not.toHaveProperty('client.ip');
   });
 
   // Successful traffic must stay out of the Logs view: request volume is what

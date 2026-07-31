@@ -11,6 +11,15 @@ export enum LogLevel {
   PANIC = 'PANIC',
 }
 
+/** What the HTTP middlewares record as the caller's address. */
+export enum ClientIpMode {
+  // Keeps the network the caller comes from and drops the host part: enough to
+  // recognise a scanner, not enough to single out a person.
+  ANONYMIZED = 'anonymized',
+  FULL = 'full',
+  OFF = 'off',
+}
+
 export interface TracesSamplingConfig {
   // -1 = auto (100 % in dev, 20 % in prod); 0.0–1.0 for an explicit rate
   percentage: number;
@@ -54,6 +63,11 @@ export interface Config {
   // failure is recorded twice: once with the real cause, once with whatever the
   // response body carries. Panics/uncaught errors are still reported.
   disableHttpErrorReporting?: boolean;
+  // What the HTTP middlewares record as the caller's address on each request log.
+  // An IP address is personal data: the default keeps the network (203.0.113.0)
+  // and drops the host part, which still tells a scanner apart from real traffic.
+  // Set FULL only with a documented legal basis, OFF to record nothing.
+  clientIp: ClientIpMode;
 }
 
 export function defaultSamplingConfig(): SamplingConfig {
@@ -90,6 +104,7 @@ export function newConfig(
     sampling: defaultSamplingConfig(),
     timeout: 5000,
     hostname: defaultHostname(),
+    clientIp: ClientIpMode.ANONYMIZED,
   };
 }
 
@@ -142,6 +157,15 @@ export function configFromEnv(): Config {
   const disableHttpErrors = process.env.MIDDLE_MONITOR_DISABLE_HTTP_ERROR_REPORTING;
   if (disableHttpErrors !== undefined) {
     cfg.disableHttpErrorReporting = disableHttpErrors.trim() === 'true';
+  }
+
+  const clientIpStr = process.env.MIDDLE_MONITOR_CLIENT_IP;
+  if (clientIpStr) {
+    const mode = clientIpStr.trim().toLowerCase() as ClientIpMode;
+    if (!Object.values(ClientIpMode).includes(mode)) {
+      throw new InvalidConfigValueError(`MIDDLE_MONITOR_CLIENT_IP must be anonymized, full or off, got ${clientIpStr}`);
+    }
+    cfg.clientIp = mode;
   }
 
   const tracesPctStr = process.env.MIDDLE_MONITOR_TRACES_SAMPLING;

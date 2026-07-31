@@ -107,6 +107,21 @@ init(cfg);
 
 Unlike the Go and Python SDKs, the line carries no cause suffix: Express exposes the response body only to the `res.end` wrapper of `captureExceptionErrors`, which runs after this log is emitted. The cause is in the Errors view for the same request.
 
+### Caller address
+
+The request log also carries a `client.ip` attribute, which is what tells a wall of 404s on `/wp-login.php` apart from a real user hitting a broken page. It is read from `CF-Connecting-IP`, `True-Client-IP`, `X-Forwarded-For` or `X-Real-IP` before falling back to the socket address, so a service behind Caddy, nginx or Cloudflare records the caller and not the proxy.
+
+An IP address is personal data, so the default keeps the network and drops the host part — `203.0.113.42` is stored as `203.0.113.0`, an IPv6 address is cut to its /48. That is enough to recognise a scan, not enough to single out a person.
+
+```ts
+const cfg = newConfig(apiUrl, service, token);
+cfg.clientIp = ClientIpMode.FULL;  // whole address: needs its own legal basis
+cfg.clientIp = ClientIpMode.OFF;   // record nothing
+init(cfg);
+```
+
+Recording full addresses is a decision about your users' data: give it a legal basis and say so in your privacy policy. An address that does not parse is dropped rather than stored, so a forged header never lands in the attribute.
+
 ### Correlating with host metrics
 
 Every export is labelled with `host.name`, which is what lets Middle-Monitor line up a CPU or memory spike on a host with the traffic of the services running on it. Inside a container `os.hostname()` is the container ID and matches no host, so set the real one:
@@ -127,6 +142,8 @@ export MIDDLE_MONITOR_TOKEN=your_token
 export MIDDLE_MONITOR_HOSTNAME=host4
 # Optional: stop the Express middleware from reporting 5xx
 export MIDDLE_MONITOR_DISABLE_HTTP_ERROR_REPORTING=true
+# Optional: caller address on request logs — anonymized (default), full or off
+export MIDDLE_MONITOR_CLIENT_IP=off
 ```
 
 `MIDDLE_MONITOR_TOKEN` also acts as the opt-in switch: with no token set, the SDK does not initialize itself and every entry point is a no-op, so an application that never configured Middle-Monitor never sends anything.

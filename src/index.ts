@@ -220,5 +220,5 @@ export function _resetGlobalClientForTesting(): void {
 }
 
 export type { Config, SamplingConfig, TracesSamplingConfig, LogsSamplingConfig } from './config';
-export { LogLevel, newConfig, configFromEnv, defaultSamplingConfig, shouldSampleTrace, shouldSampleLog } from './config';
+export { LogLevel, ClientIpMode, newConfig, configFromEnv, defaultSamplingConfig, shouldSampleTrace, shouldSampleLog } from './config';
 export { MiddleMonitorError, NotInitializedError, ConfigError } from './errors';

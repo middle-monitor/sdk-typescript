@@ -20,6 +20,7 @@ import {
 } from '@opentelemetry/api';
 import { getGlobalClient } from './index';
 import { getMessageFromExceptionBody } from './client';
+import { resolveClientIp } from './clientIp';
 import { LogLevel, shouldSampleLog, shouldSampleTrace, type Config } from './config';
 
 const BODY_CAPTURE_LIMIT = 4096;
@@ -50,17 +51,21 @@ function logHttpRequest(
   status: number,
   durationMs: number,
   hasError: boolean,
+  clientIp: string,
 ): void {
   const level = httpStatusToLevel(status);
   if (!shouldSampleLog(cfg, route, level, status, hasError)) return;
   const client = getGlobalClient();
   if (!client) return;
-  client.log(level, `${method} ${route} ${status}`, {
+  const attributes: Record<string, string> = {
     'http.method': method,
     'http.route': route,
     'http.status_code': String(status),
     duration_ms: String(durationMs),
-  });
+  };
+  // Absent unless cfg.clientIp allows it — see resolveClientIp.
+  if (clientIp) attributes['client.ip'] = clientIp;
+  client.log(level, `${method} ${route} ${status}`, attributes);
 }
 
 /**
@@ -139,7 +144,15 @@ export function expressMiddleware() {
         errorSpan.setStatus({ code: SpanStatusCode.ERROR, message: `HTTP ${status}` });
         errorSpan.end();
       }
-      logHttpRequest(cfg, method, route, status, Date.now() - start, hasError);
+      logHttpRequest(
+        cfg,
+        method,
+        route,
+        status,
+        Date.now() - start,
+        hasError,
+        resolveClientIp(cfg, req.headers, req.socket?.remoteAddress),
+      );
     });
 
     if (span) {
