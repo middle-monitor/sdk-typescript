@@ -8,16 +8,8 @@ For a browser frontend (React, Vue, Angular, Svelte), use [`@middle-monitor/web`
 
 ## Installation
 
-From GitHub:
-
 ```bash
-npm install git+https://github.com/middle-monitor/sdk-typescript.git
-```
-
-Or from a local path:
-
-```bash
-npm install
+npm install @middle-monitor/sdk
 ```
 
 ## Usage
@@ -56,6 +48,17 @@ await client.reportCustomError(
 const riskyFunction = client.wrapFunction(() => {
   throw new Error('This will be automatically reported');
 });
+```
+
+### Short-lived processes
+
+Traces leave in batches every few seconds. A script, a cron job or a lambda
+must await `shutdown()` before it exits, or the errors it reported are lost:
+
+```typescript
+import { shutdown } from '@middle-monitor/sdk';
+
+await shutdown();
 ```
 
 ### Environment variable setup

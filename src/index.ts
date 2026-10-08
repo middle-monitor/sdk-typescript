@@ -210,6 +210,11 @@ export function flushLogs(timeoutMs = 5000): Promise<void> {
   return getGlobalClient()?.flushLogs(timeoutMs) ?? Promise.resolve();
 }
 
+/** Sends pending traces and logs, then stops the exporters. Await it before a short-lived process exits. */
+export function shutdown(): Promise<void> {
+  return getGlobalClient()?.shutdown() ?? Promise.resolve();
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------

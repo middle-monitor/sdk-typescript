@@ -12,6 +12,7 @@ import {
   log,
   logSync,
   flushLogs,
+  shutdown,
   _resetGlobalClientForTesting,
   LogLevel,
 } from '../index';
@@ -364,5 +365,15 @@ describe('Global convenience functions', () => {
 
   it('flushLogs returns resolved promise when no client (via auto-init)', async () => {
     await expect(flushLogs()).resolves.toBeUndefined();
+  });
+
+  // Spans leave in 5 s batches: a script or a lambda that exits without this
+  // loses every error it reported.
+  it('shutdown flushes the pending spans of the global client', async () => {
+    const { OTelClient } = await import('../client');
+    const spy = vi.spyOn(OTelClient.prototype, 'shutdown').mockResolvedValue();
+    init(makeCfg());
+    await shutdown();
+    expect(spy).toHaveBeenCalledOnce();
   });
 });
