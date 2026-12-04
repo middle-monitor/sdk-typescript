@@ -8,14 +8,20 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm trusted publishing (OIDC): no long-lived token to expire or leak.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      # Trusted and staged publishing need a recent npm.
+      - run: npm install -g npm@latest
       - run: npm install
       - run: npm run build
-      - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Staged only: a maintainer approves the version on npmjs.com with 2FA,
+      # so a compromised workflow alone cannot publish.
+      - run: npm stage publish . --access public
