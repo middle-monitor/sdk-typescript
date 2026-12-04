@@ -18,8 +18,10 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      # Trusted publishing needs npm 11.5.1 or later.
+      # Trusted and staged publishing need a recent npm.
       - run: npm install -g npm@latest
       - run: npm install
       - run: npm run build
-      - run: npm publish --access public
+      # Staged only: a maintainer approves the version on npmjs.com with 2FA,
+      # so a compromised workflow alone cannot publish.
+      - run: npm stage publish . --access public
